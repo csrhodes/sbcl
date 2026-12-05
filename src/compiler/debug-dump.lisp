@@ -738,33 +738,36 @@
 
     (clrhash var-locs)
     (setf (fill-pointer *byte-buffer*) 0)
-    (let ((sorted (stable-sort
-                   (sort (vars) #'string<
-                         :key (lambda (x)
-                                (symbol-name (dumped-var-name x))))
-                   #'string<
-                   :key (lambda (x)
-                          (let ((package (sb-xc:symbol-package (dumped-var-name x))))
-                            (when package
-                              (sb-xc:package-name package))))))
-          (prev-name nil)
-          (i 0)
-          ;; XEPs don't have any useful variables
-          (minimal (functional-kind-eq fun external))
-          *previous-package*)
-      (declare (type index i))
-      (dolist (x sorted)
-        (let ((var (dumped-var-var x))
-              (name (dumped-var-name x))
-              (tn (dumped-var-tn x)))
-          (dump-1-var fun var tn minimal *byte-buffer*
-                      name
-                      (and prev-name (eq prev-name name))
-                      (neq var (or (tn-leaf tn) var)))
-          (setf prev-name name)
-          (setf (gethash var var-locs) i)
-          (incf i)))
-      (copy-seq *byte-buffer*))))
+    (flet ((name< (a b)
+             (and (not (eq a b))
+                  (let ((pa (sb-xc:symbol-package a))
+                        (pb (sb-xc:symbol-package b)))
+                    (cond ((eq pa pb)
+                           (string< (symbol-name a) (symbol-name b)))
+                          ((not pa) t)
+                          ((not pb) nil)
+                          (t
+                           (string< (sb-xc:package-name pa)
+                                    (sb-xc:package-name pb))))))))
+      (let ((sorted (stable-sort (vars) #'name< :key #'dumped-var-name))
+            (prev-name nil)
+            (i 0)
+            ;; XEPs don't have any useful variables
+            (minimal (functional-kind-eq fun external))
+            *previous-package*)
+        (declare (type index i))
+        (dolist (x sorted)
+          (let ((var (dumped-var-var x))
+                (name (dumped-var-name x))
+                (tn (dumped-var-tn x)))
+            (dump-1-var fun var tn minimal *byte-buffer*
+                        name
+                        (and prev-name (eq prev-name name))
+                        (neq var (or (tn-leaf tn) var)))
+            (setf prev-name name)
+            (setf (gethash var var-locs) i)
+            (incf i)))
+        (copy-seq *byte-buffer*)))))
 
 ;;; Return a vector suitable for use as the DEBUG-FUN-VARS of
 ;;; FUN, representing the arguments to FUN in minimal variable format.
