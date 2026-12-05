@@ -405,9 +405,38 @@
   (funcall (compile nil lambda)))
 
 ;;; The compiler calls this with forms in EVAL-WHEN (:COMPILE-TOPLEVEL) situations.
+;;; Under XCL, compile leaf forms so minimal compilation (expanding macros such
+;;; as QUASIQUOTE once rather than per invocation) still happens.
 (defun eval-tlf (form index &optional lexenv)
   (declare (ignore index lexenv))
-  (eval form))
+  #-host-quirks-xcl
+  (eval form)
+  #+host-quirks-xcl
+  (labels ((eval-progn (forms)
+             (do ((tail forms (cdr tail)))
+                 ((endp (cdr tail))
+                  (when tail (eval-one (car tail))))
+               (eval-one (car tail))))
+           (eval-one (exp)
+             (let ((exp (cl:macroexpand exp)))
+               (cond ((not (consp exp))
+                      (eval exp))
+                     ((eq (car exp) 'quote)
+                      (cadr exp))
+                     ((eq (car exp) 'progn)
+                      (eval-progn (cdr exp)))
+                     ((eq (car exp) 'eval-when)
+                      (destructuring-bind (situations &rest body) (cdr exp)
+                        (when (or (member :execute situations)
+                                  (member 'eval situations))
+                          (eval-progn body))))
+                     ((and (eq (car exp) 'locally)
+                           (not (and (consp (cadr exp))
+                                     (eq (caadr exp) 'declare))))
+                      (eval-progn (cdr exp)))
+                     (t
+                      (funcall (compile nil `(lambda () ,exp))))))))
+    (eval-one form)))
 
 (defmacro sb-format:tokens (string) string)
 
